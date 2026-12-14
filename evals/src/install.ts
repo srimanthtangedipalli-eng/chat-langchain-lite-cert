@@ -22,6 +22,7 @@ import {
   type Secret,
 } from "./deployments.ts";
 import { ensureBoard } from "./engine.ts";
+import { ensureGoals } from "./engine-goals.ts";
 import {
   ensureIntegrations,
   INTEGRATION_VARIABLES,
@@ -31,6 +32,8 @@ import {
   branchProtection,
   MAINTAINERS_ENVIRONMENT,
   maintainersEnvironment,
+  MERGE_GUARD_POLICY_NAME,
+  mergeGuardPolicy,
   originRepo,
   run,
   runSince,
@@ -185,6 +188,26 @@ function protectBranches(repo: string) {
   }
 }
 
+function allowMergeGuard(repo: string) {
+  const path = `repos/${repo}/actions/policies`;
+  const version = ["-H", "X-GitHub-Api-Version: 2026-03-10"];
+  try {
+    const { policies } = JSON.parse(gh(["api", ...version, path])) as {
+      policies: readonly { name: string }[];
+    };
+    if (policies.some((policy) => policy.name === MERGE_GUARD_POLICY_NAME)) return;
+    gh(
+      ["api", "-X", "POST", ...version, path, "--input", "-", "--silent"],
+      JSON.stringify(mergeGuardPolicy()),
+    );
+    log("merge-guard: allowed its pull_request_target trigger");
+  } catch (error) {
+    log(
+      `WARNING: couldn't allow merge-guard's trigger, so PRs can't merge until a repo admin does. ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 /** Forks from before GitHub builds still have the mda CLI workflow, which would deploy over them. */
 function disableCliDeployWorkflow(repo: string) {
   try {
@@ -260,6 +283,7 @@ async function main() {
   }
   gh(["variable", "set", "LANGSMITH_WORKSPACE_ID", "-R", repo, "--body", config.workspaceId]);
   protectBranches(repo);
+  allowMergeGuard(repo);
   disableCliDeployWorkflow(repo);
   ensureMaintainersEnvironment(repo);
   // Forks start with issues off, and Health reports problems in one.
@@ -325,8 +349,10 @@ async function main() {
   // Traffic before the board: creating it starts a scan, which finds nothing without production traces.
   prepare("readiness,evaluators,triage,app,traffic", "mise run demo:install");
   await ensureBoard(api, { repo, production, development }, log);
-  if (production.tracer_session_id)
+  if (production.tracer_session_id) {
     await ensureIntegrations(api, production.tracer_session_id, integrations, log);
+    await ensureGoals(api, production.tracer_session_id, log);
+  }
   prepare("experiments", "mise run demo:prepare");
 
   const site = (JSON.parse(gh(["api", `repos/${repo}/pages`])) as { html_url: string }).html_url;

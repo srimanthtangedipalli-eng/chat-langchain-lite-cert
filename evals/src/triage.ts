@@ -1,4 +1,5 @@
 import { ApiError, type Api } from "./api.ts";
+import { listRules } from "./evaluators.ts";
 
 export const QUEUE_NAME = "chat-langchain-lite-triage";
 export const TRIAGE_RULE_NAME = "thumbs-down → triage";
@@ -65,6 +66,7 @@ export async function findQueue(api: Api): Promise<{ id: string } | undefined> {
 
 export async function ensureTriage(
   api: Api,
+  apiV2: Api,
   datasetId: string,
   sessionIds: readonly string[],
 ): Promise<{ queueId: string; ruleIds: string[] }> {
@@ -75,8 +77,9 @@ export async function ensureTriage(
 
   const ruleIds: string[] = [];
   for (const sessionId of sessionIds) {
-    const rules = await api.get<{ id: string; display_name: string }[]>("/runs/rules", {
-      session_id: sessionId,
+    const rules = await listRules<{ id: string; display_name: string }>(apiV2, {
+      kind: "session",
+      sessionId,
     });
     const match = rules.find((rule) => rule.display_name === TRIAGE_RULE_NAME);
     ruleIds.push(

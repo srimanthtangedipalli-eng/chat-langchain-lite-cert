@@ -56,8 +56,6 @@ export function ChatView(props: ChatViewProps) {
   const stream = useStream({
     client,
     assistantId: ASSISTANT_ID,
-    // WebSockets can't carry the auth headers, so stay on SSE.
-    transport: "sse",
     threadId,
     onThreadId: (id) => props.onThreadId(id, lastSent.current),
     onCreated: ({ runId }) => runId && mounted.current && props.onRunCreated(runId),

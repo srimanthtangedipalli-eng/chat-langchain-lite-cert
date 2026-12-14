@@ -107,36 +107,6 @@ describe("discoverInventory", () => {
                 name: "Evaluator: chat-langchain-lite-mwalker-production:professional_tone (ev9) – tone",
               },
             ];
-      if (path === "/runs/rules") {
-        if (q.session_id === "s-prod")
-          return [
-            {
-              id: "r-1",
-              display_name: "professional_tone",
-              session_name: "p",
-              evaluator_id: "ev-1",
-              is_enabled: true,
-            },
-            {
-              id: "r-2",
-              display_name: "someone else's judge",
-              session_name: "p",
-              evaluator_id: "ev-theirs",
-              is_enabled: true,
-            },
-          ];
-        if (q.dataset_id === "ref-1")
-          return [
-            {
-              id: "r-a",
-              display_name: "Alignment",
-              dataset_name: "ref",
-              evaluator_id: "sys-1",
-              is_enabled: true,
-            },
-          ];
-        return [];
-      }
       if (path === "/platform/evaluators") return { evaluators: [] };
       if (path === "/platform/evaluators/ev-1")
         return {
@@ -176,7 +146,43 @@ describe("discoverInventory", () => {
       throw new Error(`unexpected ${path}`);
     });
 
-    const inventory = await discoverInventory(api, api);
+    const apiV2 = fakeApi(({ path, query }) => {
+      const q = (query ?? {}) as Record<string, unknown>;
+      if (path !== "/runs/rules") throw new Error(`unexpected v2 ${path}`);
+      const items =
+        q.project_id === "s-prod"
+          ? [
+              {
+                id: "r-1",
+                display_name: "professional_tone",
+                project_name: "p",
+                evaluator_id: "ev-1",
+                is_enabled: true,
+              },
+              {
+                id: "r-2",
+                display_name: "someone else's judge",
+                project_name: "p",
+                evaluator_id: "ev-theirs",
+                is_enabled: true,
+                group_by: "THREAD_ID",
+              },
+            ]
+          : q.dataset_id === "ref-1"
+            ? [
+                {
+                  id: "r-a",
+                  display_name: "Alignment",
+                  dataset_name: "ref",
+                  evaluator_id: "sys-1",
+                  is_enabled: true,
+                },
+              ]
+            : [];
+      return { items, next_cursor: null };
+    });
+
+    const inventory = await discoverInventory(api, apiV2, api);
     expect(inventory.evaluators.map((item) => item.id)).toEqual(["ev-1"]);
     expect(inventory.queues).toEqual([
       expect.objectContaining({ id: "aq-1", removedWith: "evaluator professional_tone" }),
@@ -194,7 +200,12 @@ describe("discoverInventory", () => {
       expect.objectContaining({ id: "ref-1", dependsOn: ["ev-1"] }),
     ]);
     expect(inventory.rules.map((item) => item.id)).toEqual(["r-1", "r-2", "r-a"]);
-    expect(api.calls.some((call) => call.method !== "GET")).toBe(false);
+    expect(inventory.rules.map((item) => item.detail)).toEqual([
+      "on p, on, evaluator",
+      "on p, on, thread",
+      "on ref, on, system Alignment rule; its evaluator is hidden",
+    ]);
+    expect([...api.calls, ...apiV2.calls].some((call) => call.method !== "GET")).toBe(false);
   });
 });
 
@@ -221,7 +232,7 @@ describe("discoverInventory deployments", () => {
         return [];
       throw new Error(`unexpected ${path}`);
     });
-    return discoverInventory(api, api);
+    return discoverInventory(api, api, api);
   };
 
   it("leaves previews and the build's own Context Hub repo to the deployment", async () => {
@@ -279,15 +290,6 @@ describe("discoverInventory ownership", () => {
           ? [{ id: "s-prod", name: "chat-langchain-lite-production" }]
           : [];
       if (path === "/datasets") return q.name ? [] : (extra.datasets ?? []);
-      if (path === "/runs/rules")
-        return q.session_id === "s-prod"
-          ? Object.keys(evaluators).map((id) => ({
-              id: `r-${id}`,
-              display_name: id,
-              evaluator_id: id,
-              is_enabled: true,
-            }))
-          : (extra.datasetRules?.[String(q.dataset_id)] ?? []);
       if (path === "/platform/evaluators")
         return { evaluators: q.agent_id ? [] : (extra.workspace ?? []) };
       if (path.startsWith("/platform/evaluators/")) return evaluators[path.split("/").pop()!];
@@ -298,7 +300,21 @@ describe("discoverInventory ownership", () => {
       if (path === "/v2/deployments") return { resources: [] };
       throw new Error(`unexpected ${path}`);
     });
-    return discoverInventory(api, api);
+    const apiV2 = fakeApi(({ path, query }) => {
+      const q = (query ?? {}) as Record<string, unknown>;
+      if (path !== "/runs/rules") throw new Error(`unexpected v2 ${path}`);
+      const items =
+        q.project_id === "s-prod"
+          ? Object.keys(evaluators).map((id) => ({
+              id: `r-${id}`,
+              display_name: id,
+              evaluator_id: id,
+              is_enabled: true,
+            }))
+          : (extra.datasetRules?.[String(q.dataset_id)] ?? []);
+      return { items, next_cursor: null };
+    });
+    return discoverInventory(api, apiV2, api);
   };
   const llm = (id: string, name: string, handle: string) => ({
     id,

@@ -4,7 +4,7 @@ import { ASSISTANT_ID, findAgent } from "./agent.ts";
 import { ApiError, type Api } from "./api.ts";
 import { findApp } from "./app.ts";
 import { DATASET_NAME } from "./dataset.ts";
-import { DEMO_EVALUATOR_NAMES } from "./evaluators.ts";
+import { DEMO_EVALUATOR_NAMES, listRules } from "./evaluators.ts";
 import { QUEUE_NAME } from "./triage.ts";
 
 const ENVIRONMENTS = ["local", "development", "staging", "production"] as const;
@@ -183,7 +183,7 @@ export function renderInventory(inventory: Inventory): string {
 interface RuleRecord {
   readonly id: string;
   readonly display_name: string;
-  readonly session_name?: string | null;
+  readonly project_name?: string | null;
   readonly dataset_name?: string | null;
   readonly evaluator_id?: string | null;
   readonly is_enabled: boolean;
@@ -227,7 +227,7 @@ async function orNull<T>(request: Promise<T>): Promise<T | null> {
 }
 
 function ruleTarget(rule: RuleRecord): string {
-  return rule.session_name ?? rule.dataset_name ?? "nothing";
+  return rule.project_name ?? rule.dataset_name ?? "nothing";
 }
 
 function attachments(rules: readonly RuleRecord[], evaluatorId: string): string {
@@ -238,7 +238,7 @@ function attachments(rules: readonly RuleRecord[], evaluatorId: string): string 
 }
 
 /** Reads every resource chat-langchain-lite created in the workspace. Read-only. */
-export async function discoverInventory(api: Api, hostApi: Api): Promise<Inventory> {
+export async function discoverInventory(api: Api, apiV2: Api, hostApi: Api): Promise<Inventory> {
   const agent = await findAgent(api);
 
   const deployments: Item[] = [];
@@ -331,12 +331,14 @@ export async function discoverInventory(api: Api, hostApi: Api): Promise<Invento
 
   const projectRules: RuleRecord[] = [];
   for (const project of projects)
-    projectRules.push(...(await api.get<RuleRecord[]>("/runs/rules", { session_id: project.id })));
+    projectRules.push(
+      ...(await listRules<RuleRecord>(apiV2, { kind: "session", sessionId: project.id })),
+    );
   const datasetRules = new Map<string, RuleRecord[]>();
   for (const dataset of [mainDataset, ...prefixed].filter(Boolean))
     datasetRules.set(
       dataset!.id,
-      await api.get<RuleRecord[]>("/runs/rules", { dataset_id: dataset!.id }),
+      await listRules<RuleRecord>(apiV2, { kind: "dataset", datasetId: dataset!.id }),
     );
   const discoveredRules = [...projectRules, ...[...datasetRules.values()].flat()];
 
@@ -419,9 +421,11 @@ export async function discoverInventory(api: Api, hostApi: Api): Promise<Invento
       ? "adds runs to a queue"
       : hidden
         ? "system Alignment rule; its evaluator is hidden"
-        : rule.group_by === "trajectory_id"
+        : rule.group_by === "TRAJECTORY_ID"
           ? "trajectory"
-          : "evaluator";
+          : rule.group_by === "THREAD_ID"
+            ? "thread"
+            : "evaluator";
     return {
       id: rule.id,
       name: rule.display_name,

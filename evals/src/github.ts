@@ -48,6 +48,28 @@ export function branchProtection() {
   };
 }
 
+export const MERGE_GUARD_POLICY_NAME = "Allow pull_request_target for merge guard";
+
+/**
+ * GitHub blocks pull_request_target on public repos by default, so merge-guard never runs and its
+ * required status never posts. Scoped to merge-guard.yml, which never runs the PR's code.
+ */
+export function mergeGuardPolicy() {
+  return {
+    name: MERGE_GUARD_POLICY_NAME,
+    enforcement: "active",
+    conditions: {
+      workflow_path: { include: [".github/workflows/merge-guard.yml"], exclude: [] },
+    },
+    rules: [
+      {
+        type: "restrict_action_events",
+        parameters: { allowed_events: ["pull_request_target"] },
+      },
+    ],
+  };
+}
+
 export const MAINTAINERS_ENVIRONMENT = "maintainers";
 
 export function maintainersEnvironment(reviewerId: number) {
@@ -60,6 +82,7 @@ export function checklist(repo: string): string[] {
     "  variables LANGSMITH_WORKSPACE_ID, VITE_AGENT_URL_DEVELOPMENT, VITE_AGENT_URL_PRODUCTION",
     "  secrets LANGSMITH_API_KEY (and LANGSMITH_GATEWAY_API_KEY, if an older install set it)",
     `GitHub ${repo}, Settings → Branches: the main and development protection rules`,
+    `GitHub ${repo}, Settings → Actions → Policies: "${MERGE_GUARD_POLICY_NAME}"`,
     `GitHub ${repo}, Settings → Pages: unpublish the site, then delete the github-pages environment`,
     `GitHub ${repo}, Settings → Environments: the ${MAINTAINERS_ENVIRONMENT} environment`,
     "GitHub, Settings → Applications: LangSmith's and Engine's GitHub Apps, if nothing else uses them",

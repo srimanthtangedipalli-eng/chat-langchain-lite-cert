@@ -106,6 +106,12 @@ export interface LinearIntegration {
   readonly project_name?: string | null;
 }
 
+/** Counts of the board's Linear tickets by sync state; the board reports it beside its settings. */
+export interface LinearSyncHealth {
+  readonly failed: number;
+  readonly auth_required: number;
+}
+
 interface LinearTeam {
   readonly id: string;
   readonly name: string;
@@ -219,6 +225,7 @@ export async function integrationProblems(
   api: Api,
   sessionId: string,
   linear: LinearIntegration | undefined,
+  linearSync: LinearSyncHealth | undefined,
   integrations: EngineIntegrations,
 ): Promise<string[]> {
   const problems: string[] = [];
@@ -230,7 +237,23 @@ export async function integrationProblems(
   }
   const linearIssue = integrations.linear && linearProblem(linear, integrations.linear);
   if (linearIssue) problems.push(linearIssue);
+  const syncIssue = integrations.linear && linearSyncProblem(linearSync);
+  if (syncIssue) problems.push(syncIssue);
   return problems;
+}
+
+/** Catches tickets that stop reaching Linear while the settings still look right, as when its token expires. */
+export function linearSyncProblem(health: LinearSyncHealth | undefined): string | null {
+  const reconnect = health?.auth_required ?? 0;
+  const failed = health?.failed ?? 0;
+  if (reconnect + failed === 0) return null;
+  const counts = [
+    ...(reconnect > 0 ? [`${reconnect} need a Linear reconnect`] : []),
+    ...(failed > 0 ? [`${failed} failed`] : []),
+  ];
+  const fix =
+    reconnect > 0 ? "Reconnect Linear in the board's settings, then retry each" : "Retry each";
+  return `${reconnect + failed} Engine issues didn't reach Linear (${counts.join(", ")}). ${fix} with POST /platform/issues/{id}/linear-sync/retry`;
 }
 
 export function linearProblem(

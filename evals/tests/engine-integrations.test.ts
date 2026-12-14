@@ -5,6 +5,7 @@ import {
   ensureIntegrations,
   integrationProblems,
   linearProblem,
+  linearSyncProblem,
   readIntegrations,
   slackDestinationBody,
 } from "../src/engine-integrations.ts";
@@ -169,11 +170,44 @@ describe("linearProblem", () => {
   });
 });
 
+describe("linearSyncProblem", () => {
+  it("passes when every ticket reached Linear", () => {
+    expect(linearSyncProblem({ failed: 0, auth_required: 0 })).toBeNull();
+    expect(linearSyncProblem(undefined)).toBeNull();
+  });
+
+  it("asks for a reconnect when tickets wait on Linear auth", () => {
+    expect(linearSyncProblem({ failed: 2, auth_required: 5 })).toBe(
+      "7 Engine issues didn't reach Linear (5 need a Linear reconnect, 2 failed). Reconnect Linear in the board's settings, then retry each with POST /platform/issues/{id}/linear-sync/retry",
+    );
+  });
+
+  it("asks only for a retry when tickets failed", () => {
+    expect(linearSyncProblem({ failed: 1, auth_required: 0 })).toMatch(
+      /^1 Engine issues didn't reach Linear \(1 failed\)\. Retry each/,
+    );
+  });
+});
+
 describe("integrationProblems", () => {
   it("reports a board that doesn't post to the channel", async () => {
     const api = slackApi([], () => [{ id: "C1", name: "proj-demo" }]);
     expect(
-      await integrationProblems(api, "session-1", undefined, { slackChannel: "proj-demo" }),
+      await integrationProblems(api, "session-1", undefined, undefined, {
+        slackChannel: "proj-demo",
+      }),
     ).toEqual(["it doesn't post to #proj-demo"]);
+  });
+
+  it("reports tickets stuck on Linear auth even when the settings match", async () => {
+    const api = fakeApi(() => ({}));
+    const problems = await integrationProblems(
+      api,
+      "session-1",
+      linearOn,
+      { failed: 0, auth_required: 5 },
+      { linear: { team: "DEP", project: "demo" } },
+    );
+    expect(problems).toEqual([expect.stringMatching(/^5 Engine issues didn't reach Linear/)]);
   });
 });

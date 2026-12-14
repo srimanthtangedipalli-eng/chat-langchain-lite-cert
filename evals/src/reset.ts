@@ -13,6 +13,7 @@ import {
   type EngineTargets,
   type PullRequest,
 } from "./engine.ts";
+import { ensureGoals } from "./engine-goals.ts";
 import { ensureIntegrations, readIntegrations } from "./engine-integrations.ts";
 import { originRepo, run } from "./github.ts";
 
@@ -83,8 +84,9 @@ async function main() {
   // Fresh evidence first: the new board's first scan reads recent production traces.
   prepare(["--only", "traffic"]);
   await ensureBoard(api, targets, log);
-  // Deleting the board deleted its Slack destination and Linear connection.
+  // Deleting the board deleted its Slack destination, Linear connection and goals.
   await ensureIntegrations(api, production.tracer_session_id, readIntegrations(process.env), log);
+  await ensureGoals(api, production.tracer_session_id, log);
   prepare(["--only", "experiments", "--refresh"]);
   log("done. Engine's issues reappear on the board after its scan, then its fix PRs and verdicts.");
 }

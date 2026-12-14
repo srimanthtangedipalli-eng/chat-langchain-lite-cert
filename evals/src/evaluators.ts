@@ -12,6 +12,7 @@ export const ASSERTIONS_RULE_NAME = "Assertions (auto-attached)";
 export const TONE_RULE_NAME = "professional_tone";
 const CITES_RULE_NAME = "cites_retrieved_docs";
 const TRAJECTORY_RULE_NAME = "trajectory_accuracy";
+export const PERCEIVED_ERROR_RULE_NAME = "perceived_error";
 
 // The built-in Assertions template (smith-frontend prebuilts/assertions.ts), in mustache form.
 export const ASSERTIONS_PROMPT = `You are an expert data labeler evaluating whether a model output satisfies a set of explicit assertions. Your task is to evaluate each assertion independently and assign a score based on the following rubric:
@@ -77,6 +78,7 @@ export const TONE_QUESTION =
   "Does the assistant's final answer read like professional technical documentation, with no emoji, no slang or hype, and product names written in full?";
 
 export const TONE_LLM_RULE_NAME = "professional_tone_llm";
+export const AMBIGUITY_RULE_NAME = "handles_ambiguity";
 
 /** Every evaluator this demo creates. Teardown deletes only these, never one someone else attached. */
 export const DEMO_EVALUATOR_NAMES: readonly string[] = [
@@ -85,7 +87,77 @@ export const DEMO_EVALUATOR_NAMES: readonly string[] = [
   TONE_LLM_RULE_NAME,
   CITES_RULE_NAME,
   TRAJECTORY_RULE_NAME,
+  AMBIGUITY_RULE_NAME,
+  PERCEIVED_ERROR_RULE_NAME,
 ];
+
+// A trace's input holds only the turn's new message; earlier turns live in the thread's checkpoint.
+export const QUESTION_PATH = "input.messages[-1].content";
+
+// Silent on follow-ups and other edge cases on purpose: the seeded corrections teach those.
+// The backend passes examples only to a section named examples_few_shot.
+export const AMBIGUITY_PROMPT = `You are reviewing an answer from a documentation assistant for LangChain, LangGraph, LangSmith and Deep Agents.
+
+Decide whether the answer handled ambiguity in the user's question correctly.
+
+A question is ambiguous when the right answer depends on something the user didn't say: which product, which language (Python or JavaScript), or which kind of memory (short-term or long-term).
+
+- Ambiguous question: pass if the answer asks one short clarifying question, or says which reading it's answering and answers that.
+- Clear question: pass if the answer answers directly. An unneeded clarifying question fails.
+- Ambiguous question answered for one reading without saying so: fail.
+
+Judge only how the answer handled ambiguity, not whether it is correct, complete or well written.
+
+Use the examples below for reference:
+{{#examples_few_shot}}
+<example>
+<question>
+{{question}}
+</question>
+
+<answer>
+{{answer}}
+</answer>
+
+<extract>
+<comment>
+{{few_shot_explanation}}
+</comment>
+
+<${AMBIGUITY_RULE_NAME}>
+{{${AMBIGUITY_RULE_NAME}}}
+</${AMBIGUITY_RULE_NAME}>
+</extract>
+</example>
+{{/examples_few_shot}}
+
+<question>
+{{question}}
+</question>
+
+<answer>
+{{answer}}
+</answer>`;
+
+// The backend creates the corrections dataset only for a schema with exactly one key besides comment.
+export const AMBIGUITY_SCHEMA = {
+  title: "Handles_Ambiguity_Score",
+  type: "object",
+  description: "An evaluation of whether the answer handled ambiguity in the question correctly.",
+  properties: {
+    comment: {
+      type: "string",
+      description:
+        "Reasoning for the score: whether the question was ambiguous, and how the answer handled it.",
+    },
+    [AMBIGUITY_RULE_NAME]: {
+      type: "boolean",
+      description: "TRUE if the answer handled ambiguity correctly. FALSE otherwise.",
+    },
+  },
+  required: ["comment", AMBIGUITY_RULE_NAME],
+  strict: true,
+};
 
 // Deliberately generic: the demo sharpens it in the Evaluator Playground against human labels.
 export const TONE_LLM_PROMPT = `You are reviewing an answer from a documentation assistant for LangChain, LangGraph, LangSmith and Deep Agents.
@@ -155,6 +227,60 @@ export const TRAJECTORY_ACCURACY_SCHEMA = {
     },
   },
   required: ["comment", "trajectory_accuracy"],
+  strict: true,
+};
+
+// openevals PERCEIVED_ERROR_PROMPT (LangSmith's "Perceived Error" template), in mustache form over
+// the thread's assembled messages.
+export const PERCEIVED_ERROR_PROMPT = `You are an expert evaluator analyzing user messages in a conversation to detect whether the user perceives the agent has made an error or is heading in the wrong direction. CRITICALLY, you must carefully read and check eligibility of the Golden Rule alongside the rubric items before generating a verdict.
+
+<Rubric>
+Strong signals of perceived error. Any of these conditions being met should qualify as perceived error:
+- Cursing, swearing, or insults at the agent
+- Requests to undo or redo ("revert that", "go back to", "start over")
+- Frustrated challenges to the agent ("why did you assume", "I never said", "where did you get that")
+- Repeated corrections to the agent's approach, or repeated hesitations with the agent's approach
+
+Not perceived error:
+- Genuine follow-up questions building on the agent's response
+- Neutral clarification from the user that narrows or expands their intent
+- Asking for more detail on a response
+- Collaborative discussion or debugging
+</Rubric>
+
+<Instructions>
+- Read the full conversation thread, focusing on user messages
+- Identify strong signals of perceived errors, or signals that there are no perceived errors
+- Conduct one final evaluation against the Golden Rule. Then, based on your analysis, return your verdict
+</Instructions>
+
+<GoldenRule>
+Ask: Did the user perceive the agent as making an unjustified mistake? The key thing to evaluate is the tone, be sensitive to how the user is feeling. Carefully evaluate whether the user was doubtful, dissatisfied, frustrated with the agent's performance. Be sensitive to frequent corrections from the user, even if the tone isn't clearly frustrated. Repeated steering from the user indicates the agent is perceived to be off track.
+</GoldenRule>
+
+Please grade the following conversation according to the above instructions:
+
+<conversation>
+{{outputs}}
+</conversation>`;
+
+export const PERCEIVED_ERROR_SCHEMA = {
+  title: "Perceived_Error_Score",
+  type: "object",
+  description:
+    "An evaluation of whether the user perceived the agent as making an error or going in the wrong direction.",
+  properties: {
+    comment: {
+      type: "string",
+      description:
+        "A detailed analysis of user signals indicating perceived errors, frustration, or repeated corrections.",
+    },
+    [PERCEIVED_ERROR_RULE_NAME]: {
+      type: "boolean",
+      description: "Did the user perceive an error that caused them significant frustration?",
+    },
+  },
+  required: ["comment", PERCEIVED_ERROR_RULE_NAME],
   strict: true,
 };
 
@@ -272,6 +398,32 @@ export function toneLlmRule(datasetId: string, gatewaySecret = "LC_GATEWAY_KEY")
   };
 }
 
+/** Few-shot from its corrections dataset, which prepare seeds. Runs on production traces only. */
+export function ambiguityRule(sessionId: string, judge: JudgeModel): RuleBody {
+  return {
+    display_name: AMBIGUITY_RULE_NAME,
+    session_id: sessionId,
+    filter: ONLINE_FILTER,
+    sampling_rate: 1,
+    is_enabled: true,
+    is_tracing_disabled: false,
+    use_corrections_dataset: true,
+    num_few_shot_examples: 5,
+    evaluators: [
+      {
+        structured: {
+          model: judge.model,
+          playground_settings_id: judge.id,
+          prompt: [["human", AMBIGUITY_PROMPT]],
+          schema: AMBIGUITY_SCHEMA,
+          template_format: "mustache",
+          variable_mapping: { question: QUESTION_PATH, answer: ANSWER_PATH },
+        },
+      },
+    ],
+  };
+}
+
 export function citesRule(datasetId: string, code: string): RuleBody {
   return {
     display_name: CITES_RULE_NAME,
@@ -307,6 +459,30 @@ export function trajectoryRule(sessionId: string, judge: JudgeModel): RuleBody {
   };
 }
 
+/** Online only: scores each thread once, after the environment's thread idle time passes. */
+export function perceivedErrorRule(sessionId: string, judge: JudgeModel): RuleBody {
+  return {
+    display_name: PERCEIVED_ERROR_RULE_NAME,
+    session_id: sessionId,
+    filter: ONLINE_FILTER,
+    group_by: "thread_id",
+    sampling_rate: 1,
+    is_enabled: true,
+    evaluators: [
+      {
+        structured: {
+          model: judge.model,
+          playground_settings_id: judge.id,
+          prompt: [["human", PERCEIVED_ERROR_PROMPT]],
+          schema: PERCEIVED_ERROR_SCHEMA,
+          template_format: "mustache",
+          variable_mapping: { outputs: "all_messages" },
+        },
+      },
+    ],
+  };
+}
+
 interface FeatureDefault {
   readonly feature: string;
   readonly default_model: string | null;
@@ -327,6 +503,7 @@ export type EnsureResult = {
   readonly name: string;
   readonly id: string;
   readonly evaluatorId: string | null;
+  readonly correctionsDatasetId: string | null;
   readonly status: "created" | "exists";
 };
 
@@ -334,6 +511,27 @@ interface RuleRecord {
   readonly id: string;
   readonly display_name: string;
   readonly evaluator_id?: string | null;
+  readonly corrections_dataset_id?: string | null;
+}
+
+/**
+ * Every rule on `target`. Don't list through v1: GET /api/v1/runs/rules stops working on April 1,
+ * 2027. Creating and deleting rules stay on v1.
+ */
+export async function listRules<T>(apiV2: Api, target: RuleTarget): Promise<T[]> {
+  const filter =
+    target.kind === "dataset" ? { dataset_id: target.datasetId } : { project_id: target.sessionId };
+  const rules: T[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await apiV2.get<{ items: readonly T[]; next_cursor: string | null }>(
+      "/runs/rules",
+      { ...filter, page_size: 100, cursor },
+    );
+    rules.push(...page.items);
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor);
+  return rules;
 }
 
 /**
@@ -342,18 +540,18 @@ interface RuleRecord {
  */
 export async function ensureRule(
   api: Api,
+  apiV2: Api,
   target: RuleTarget,
   body: RuleBody,
 ): Promise<EnsureResult> {
-  const query =
-    target.kind === "dataset" ? { dataset_id: target.datasetId } : { session_id: target.sessionId };
-  const existing = await api.get<RuleRecord[]>("/runs/rules", query);
+  const existing = await listRules<RuleRecord>(apiV2, target);
   const match = existing.find((rule) => rule.display_name === body.display_name);
   const rule = match ?? (await api.post<RuleRecord>("/runs/rules", body));
   return {
     name: body.display_name,
     id: rule.id,
     evaluatorId: rule.evaluator_id ?? null,
+    correctionsDatasetId: rule.corrections_dataset_id ?? null,
     status: match ? "exists" : "created",
   };
 }
@@ -384,4 +582,9 @@ export function sharedRule(
 /** The backend checks the shared evaluator is a trajectory one only when the rule groups by trajectory. */
 export function sharedTrajectoryRule(sessionId: string, source: EnsureResult): RuleBody {
   return { ...sharedRule({ kind: "session", sessionId }, source), group_by: "trajectory_id" };
+}
+
+/** Without group_by the rule runs per trace, where the thread's all_messages doesn't exist. */
+export function sharedThreadRule(sessionId: string, source: EnsureResult): RuleBody {
+  return { ...sharedRule({ kind: "session", sessionId }, source), group_by: "thread_id" };
 }

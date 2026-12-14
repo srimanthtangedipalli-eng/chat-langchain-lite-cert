@@ -39,8 +39,9 @@ async function main() {
   const client = (baseUrl: string) =>
     createApi({ baseUrl, apiKey: config.apiKey, workspaceId: config.workspaceId });
   const apis = { smith: client(config.apiUrl), host: client(config.hostUrl) };
+  const smithV2 = client(config.apiV2Url);
 
-  const inventory = await discoverInventory(apis.smith, apis.host);
+  const inventory = await discoverInventory(apis.smith, smithV2, apis.host);
   log(`${ASSISTANT_ID} resources in workspace ${config.workspaceId}:${renderInventory(inventory)}`);
   if (isEmpty(inventory)) log("nothing to delete.");
   else if (!values.yes) {
@@ -57,7 +58,7 @@ async function main() {
         `${outcome === "kept" ? "kept (what it depends on failed)" : outcome}: ${step.section} ${step.item.name}`,
       );
     }
-    const left = await discoverInventory(apis.smith, apis.host);
+    const left = await discoverInventory(apis.smith, smithV2, apis.host);
     if (isEmpty(left)) log("verified: nothing left.");
     else {
       log(

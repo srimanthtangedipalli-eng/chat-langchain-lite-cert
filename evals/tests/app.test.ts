@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { APP_NAME, pushApp } from "../src/app.ts";
 import { fakeApi } from "./fake-api.ts";
 
-const config = { apiKey: "key", workspaceId: "ws-1", apiUrl: "", hostUrl: "" };
+const config = { apiKey: "key", workspaceId: "ws-1", apiUrl: "", apiV2Url: "", hostUrl: "" };
 
 describe("pushApp", () => {
   const push = async (apps: object[]) => {

@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import { parseGithubRepo, runSince } from "../src/github.ts";
+import { mergeGuardPolicy, parseGithubRepo, runSince } from "../src/github.ts";
+
+describe("mergeGuardPolicy", () => {
+  it("allows pull_request_target for merge-guard.yml and nothing else", () => {
+    const policy = mergeGuardPolicy();
+    expect(policy.conditions.workflow_path).toEqual({
+      include: [".github/workflows/merge-guard.yml"],
+      exclude: [],
+    });
+    expect(policy.rules).toEqual([
+      {
+        type: "restrict_action_events",
+        parameters: { allowed_events: ["pull_request_target"] },
+      },
+    ]);
+  });
+});
 
 describe("parseGithubRepo", () => {
   it("reads https and ssh remotes", () => {

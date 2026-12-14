@@ -68,7 +68,7 @@ Then:
 `mise run demo:prepare` (or **Actions → Prepare demo**) gets a workspace ready for the demo. It's safe to re-run; finished work is skipped.
 
 1. Seeds the `chat-langchain-lite` dataset from `evals/dataset/examples.json`. Each example is a question plus assertions a correct answer must satisfy.
-2. Creates the hosted evaluators: the built-in Assertions judge, a Jev decision model for tone, a gpt-6-luna tone judge (`professional_tone_llm`) with an alignment queue for tuning it against human labels (on for experiments, attached but off for traces; its runs are traced, so each score links to the judge's reasoning), a JavaScript check that answers cite the docs they searched, and LangSmith's Trajectory Accuracy judge on both tracing projects. It also creates a triage annotation queue that collects thumbs-down answers, and pushes [`triage-sheet/`](triage-sheet/README.md), a custom app that shows that queue as a spreadsheet. The dataset, queue, evaluators and their prompts are tagged to the `chat-langchain-lite` agent, so they show up under it in LangSmith.
+2. Creates the hosted evaluators: the built-in Assertions judge, a Jev decision model for tone, a gpt-6-luna tone judge (`professional_tone_llm`) with an alignment queue for tuning it against human labels (on for experiments, attached but off for traces; its runs are traced, so each score links to the judge's reasoning), a JavaScript check that answers cite the docs they searched, LangSmith's Trajectory Accuracy judge on both tracing projects, LangSmith's multi-turn Perceived Error judge (`perceived_error`) on both tracing projects, which scores each conversation once it has been idle for the environment's thread idle time (10 minutes by default), and a `handles_ambiguity` judge on production traces that learns from few-shot corrections (prepare seeds five from `evals/dataset/ambiguity-corrections.json`; correct a score in LangSmith to add more). It also creates a triage annotation queue that collects thumbs-down answers, and pushes [`triage-sheet/`](triage-sheet/README.md), a custom app that shows that queue as a spreadsheet. The dataset, queue, evaluators and their prompts are tagged to the `chat-langchain-lite` agent, so they show up under it in LangSmith.
 3. Sends sample questions to `production`.
 4. Pre-runs three experiments: production, development, and development with gpt-6-luna.
 
@@ -109,6 +109,7 @@ Build changes in a fork, test them in your own LangSmith workspace, then open a 
    - turns on issues, where the Health workflow reports problems
    - publishes Pages and runs `demo:prepare`, creating the Engine board on production after its traffic so the first scan has traces to read (see [Engine fix verification](#engine-fix-verification))
    - points the board at the Slack channel and Linear project in `agent/.env`, if any, and copies them to repo variables (see [Engine in Slack and Linear](#engine-in-slack-and-linear))
+   - gives the board its goals (see [Engine goals](#engine-goals))
 
    Re-running skips what's done, but updates the deployments' secrets when they change; `--redeploy` rebuilds both environments. A workspace whose environments were deployed with the mda CLI needs `--replace` once: it deletes them and creates them again from GitHub, keeping their tracing projects and rules.
 4. Your app is at `https://<you>.github.io/<repo>/`.
@@ -141,6 +142,12 @@ Engine can post each new issue and fix PR to a Slack channel, and file each issu
 
 Install and Reset point the board at them; Health checks it does. Deleting the board deletes its Linear connection, so after a Reset, connect Linear again and re-run `mise run demo:install`. Health fails until you do.
 
+### Engine goals
+
+Install gives the board two goals, defined in `evals/src/engine-goals.ts`: answers that cite the docs they searched (the `cites_retrieved_docs` rate) and a lower cost per conversation. Both metrics are already on the traces, so their charts fill right away. Engine files its recommendations under the goal they serve.
+
+Deleting the board deletes its goals. Install and Reset create any that are missing or closed, and Health checks they're active. They leave an active goal's metric alone, so a change made in LangSmith stays until the next Reset.
+
 ## Keeping the demo running
 
 Once installed, GitHub Actions keep the demo ready. They use the `LANGSMITH_API_KEY` repo secret; for a shared demo, make it a service key with the Editor role on the demo's workspace only.
@@ -148,8 +155,8 @@ Once installed, GitHub Actions keep the demo ready. They use the `LANGSMITH_API_
 | Workflow | When | What it does |
 |---|---|---|
 | Trickle | Every 4 hours | A few conversations with production, some with a follow-up and feedback, so there are always recent traces and evidence for Engine |
-| Health | Daily | Checks the deployments, sign-in, Pages, the tone judge, Engine and its Slack and Linear destinations, and the schedules. While anything fails, one issue labeled `demo-health` stays open |
-| Reset | By hand, after approval | Closes Engine's fix PRs, replaces its board with its Slack and Linear destinations, sends traffic and refreshes the experiments. `main` and `development` stay as they are |
+| Health | Daily | Checks the deployments, sign-in, Pages, the tone judge, Engine with its goals and its Slack and Linear destinations, and the schedules. While anything fails, one issue labeled `demo-health` stays open |
+| Reset | By hand, after approval | Closes Engine's fix PRs, replaces its board with its goals and its Slack and Linear destinations, sends traffic and refreshes the experiments. `main` and `development` stay as they are |
 | Teardown | By hand, after approval | Runs `demo:uninstall --yes` |
 | Prepare demo | By hand | Runs `demo:prepare` |
 | Sync Gateway key | By hand, after approval | Copies the `LANGSMITH_GATEWAY_API_KEY` repo secret into both deployments, rebuilding any that change, then runs Health |
