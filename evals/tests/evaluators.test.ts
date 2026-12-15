@@ -4,6 +4,7 @@ import {
   ANSWER_PATH,
   ASSERTIONS_RULE_NAME,
   assertionsRule,
+  CHECK_SOURCE,
   ensureRule,
   ONLINE_FILTER,
   sharedRule,
@@ -91,6 +92,67 @@ describe("ensureRule", () => {
       status: "exists",
     });
     expect(api.calls.some((call) => call.method !== "GET")).toBe(false);
+  });
+
+  describe("on a trace rule", () => {
+    const session = { kind: "session", sessionId: "s-1" } as const;
+    const body = { display_name: "x", session_id: "s-1", filter: ONLINE_FILTER };
+
+    it("brings an outdated filter up to date and keeps the rule's other settings", async () => {
+      const existing = {
+        id: "r-1",
+        display_name: "x",
+        evaluator_id: "ev-1",
+        filter: 'and(eq(is_root, true), neq(metadata_key, "ls_experiment_id"))',
+        num_few_shot_examples: 3,
+      };
+      const api = fakeApi((call) => (call.method === "GET" ? [existing] : existing));
+      await expect(ensureRule(api, session, body)).resolves.toMatchObject({
+        id: "r-1",
+        evaluatorId: "ev-1",
+        status: "updated",
+      });
+      const writes = api.calls.filter((call) => call.method !== "GET");
+      expect(writes).toEqual([
+        {
+          method: "PATCH",
+          path: "/runs/rules/r-1",
+          body: { ...existing, filter: ONLINE_FILTER },
+        },
+      ]);
+    });
+
+    it("leaves a rule whose filter is current alone", async () => {
+      const api = fakeApi(() => [{ id: "r-1", display_name: "x", filter: ONLINE_FILTER }]);
+      await expect(ensureRule(api, session, body)).resolves.toMatchObject({ status: "exists" });
+      expect(api.calls.some((call) => call.method !== "GET")).toBe(false);
+    });
+
+    it("creates a missing rule with the current filter", async () => {
+      const api = fakeApi((call) => (call.method === "GET" ? [] : { id: "r-new" }));
+      await ensureRule(api, session, body);
+      expect(api.calls.find((call) => call.method === "POST")?.body).toMatchObject({
+        filter: ONLINE_FILTER,
+      });
+    });
+  });
+
+  it("never touches the filter of a dataset rule", async () => {
+    const api = fakeApi(() => [{ id: "r-1", display_name: "x", filter: null }]);
+    await expect(
+      ensureRule(api, target, { display_name: "x", filter: ONLINE_FILTER }),
+    ).resolves.toMatchObject({ status: "exists" });
+    expect(api.calls.some((call) => call.method !== "GET")).toBe(false);
+  });
+});
+
+describe("ONLINE_FILTER", () => {
+  it("scores root traces but not experiment copies or health-check greetings", () => {
+    expect(ONLINE_FILTER).toContain("eq(is_root, true)");
+    expect(ONLINE_FILTER).toContain('neq(metadata_key, "ls_experiment_id")');
+    expect(ONLINE_FILTER).toContain(
+      `not(and(eq(metadata_key, "source"), eq(metadata_value, "${CHECK_SOURCE}")))`,
+    );
   });
 });
 

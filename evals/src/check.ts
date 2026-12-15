@@ -10,7 +10,7 @@ import {
   readIntegrations,
   type EngineIntegrations,
 } from "./engine-integrations.ts";
-import { TONE_RULE_NAME } from "./evaluators.ts";
+import { CHECK_SOURCE, TONE_RULE_NAME } from "./evaluators.ts";
 import { originRepo, run } from "./github.ts";
 import {
   check,
@@ -52,7 +52,7 @@ async function agentCheck(
 ) {
   const deployment = await findDeployment(hostApi, environment);
   const result = await ask(agentApi(config, deployment), "Hi! What can you help with?", {
-    metadata: { source: "demo-check" },
+    metadata: { source: CHECK_SOURCE },
   });
   if (!result.answer.text.trim()) throw new Error("answered with an empty message");
   const anonymous = await fetch(`${deployment.url}/threads`, {

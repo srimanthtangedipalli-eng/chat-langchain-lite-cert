@@ -3,8 +3,11 @@ import type { Api } from "./api.ts";
 // Resolves for Haiku's content blocks and gpt-6-luna's plain-string content alike.
 export const ANSWER_PATH = "output.messages[-1].kwargs.content";
 
-// Keeps Studio and prepare-step experiment copies away from online evaluators.
-export const ONLINE_FILTER = 'and(eq(is_root, true), neq(metadata_key, "ls_experiment_id"))';
+// The Health workflow's greeting, which never searches the docs.
+export const CHECK_SOURCE = "demo-check";
+
+// Keeps Studio and prepare-step experiment copies and health-check greetings away from online evaluators.
+export const ONLINE_FILTER = `and(eq(is_root, true), neq(metadata_key, "ls_experiment_id"), not(and(eq(metadata_key, "source"), eq(metadata_value, "${CHECK_SOURCE}"))))`;
 
 // Adding an assertions example from an annotation queue auto-creates a rule unless one with this
 // exact display name already exists (smith-frontend ensureAssertionsRule.ts).
@@ -327,19 +330,18 @@ export type EnsureResult = {
   readonly name: string;
   readonly id: string;
   readonly evaluatorId: string | null;
-  readonly status: "created" | "exists";
+  readonly status: "created" | "exists" | "updated";
 };
 
 interface RuleRecord {
   readonly id: string;
   readonly display_name: string;
   readonly evaluator_id?: string | null;
+  readonly filter?: string | null;
+  readonly [key: string]: unknown;
 }
 
-/**
- * Creates a rule only if its target has none with the same display name. Existing rules are left
- * alone, so alignment and few-shot settings made in the UI survive a re-run.
- */
+/** Creates a missing rule; an existing one keeps its UI settings and only gets a stale trace filter fixed. */
 export async function ensureRule(
   api: Api,
   target: RuleTarget,
@@ -349,12 +351,16 @@ export async function ensureRule(
     target.kind === "dataset" ? { dataset_id: target.datasetId } : { session_id: target.sessionId };
   const existing = await api.get<RuleRecord[]>("/runs/rules", query);
   const match = existing.find((rule) => rule.display_name === body.display_name);
+  const filter = target.kind === "session" ? body.filter : undefined;
+  const stale = match !== undefined && typeof filter === "string" && match.filter !== filter;
+  // The update endpoint replaces the whole rule, so it gets the existing settings back.
+  if (stale) await api.patch(`/runs/rules/${match.id}`, { ...match, filter });
   const rule = match ?? (await api.post<RuleRecord>("/runs/rules", body));
   return {
     name: body.display_name,
     id: rule.id,
     evaluatorId: rule.evaluator_id ?? null,
-    status: match ? "exists" : "created",
+    status: stale ? "updated" : match ? "exists" : "created",
   };
 }
 
