@@ -8,8 +8,27 @@ import { chooseModel, createModel, MODEL_CHOICES } from "./model.js";
 
 // Docs searches must stay in the root trace, where evaluators read them; the built-in
 // general-purpose subagent would run them out of sight.
+// The docs assistant is read-only and never calls the write, execution or task tools, yet
+// their schemas (and the async-task prompt) ride in every model call's cached prefix.
+// ls, read_file, glob and grep stay: the agent reads offloaded large tool results with them.
+const EXCLUDED_HARNESS_TOOLS = [
+  "write_file",
+  "edit_file",
+  "delete",
+  "execute",
+  "task",
+  "start_async_task",
+  "check_async_task",
+  "update_async_task",
+  "cancel_async_task",
+  "list_async_tasks",
+];
 for (const provider of ["anthropic", "openai"]) {
-  registerHarnessProfile(provider, { generalPurposeSubagent: { enabled: false } });
+  registerHarnessProfile(provider, {
+    generalPurposeSubagent: { enabled: false },
+    excludedTools: EXCLUDED_HARNESS_TOOLS,
+    excludedMiddleware: ["asyncSubAgentMiddleware"],
+  });
 }
 
 // Lets an eval run pick the model. Real users never set it, so they always get the default.
