@@ -28,4 +28,28 @@ describe("agent factory", () => {
       expect(getHarnessProfile(spec)?.generalPurposeSubagent?.enabled).toBe(false);
     }
   });
+
+  it("hides unused harness tools but keeps the filesystem readers for both providers", () => {
+    for (const spec of ["anthropic:claude-haiku-5-5", "openai:gpt-6-luna"]) {
+      const profile = getHarnessProfile(spec);
+      for (const tool of [
+        "write_file",
+        "edit_file",
+        "delete",
+        "execute",
+        "task",
+        "start_async_task",
+        "check_async_task",
+        "update_async_task",
+        "cancel_async_task",
+        "list_async_tasks",
+      ]) {
+        expect(profile?.excludedTools).toContain(tool);
+      }
+      for (const tool of ["ls", "read_file", "glob", "grep"]) {
+        expect(profile?.excludedTools).not.toContain(tool);
+      }
+      expect(profile?.excludedMiddleware).toContain("asyncSubAgentMiddleware");
+    }
+  });
 });
